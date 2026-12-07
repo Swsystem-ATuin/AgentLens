@@ -1405,7 +1405,9 @@ async fn cli_masking_environment_rebuild_and_policy_change_gate() {
         .filename(dir.path().join("agent-lens.sqlite"))
         .read_only(true)
         .immutable(true);
-    let pool = sqlx::SqlitePool::connect_with(options.clone()).await.unwrap();
+    let pool = sqlx::SqlitePool::connect_with(options.clone())
+        .await
+        .unwrap();
     let content: String = sqlx::query_scalar("SELECT content FROM messages")
         .fetch_one(&pool)
         .await

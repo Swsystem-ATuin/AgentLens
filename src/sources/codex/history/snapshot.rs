@@ -26,7 +26,10 @@ fn read_handle(path: &Path, share: u32) -> io::Result<File> {
         .open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "linked SQLite file"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "linked SQLite file",
+        ));
     }
     Ok(file)
 }
@@ -40,7 +43,9 @@ pub(super) fn make(source: &Path, target: &Path) -> Result<()> {
             match read_handle(&sidecar(source, suffix), 1) {
                 Ok(file) => files.push((suffix, file)),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error).context("lock Codex SQLite sidecar for offline copy"),
+                Err(error) => {
+                    return Err(error).context("lock Codex SQLite sidecar for offline copy");
+                }
             }
         }
         io::copy(&mut database, &mut File::create(target)?)?;
@@ -55,17 +60,27 @@ pub(super) fn make(source: &Path, target: &Path) -> Result<()> {
     // the duration so SQLite never has to create one in the source directory.
     let _wal = read_handle(&sidecar(source, "-wal"), 3)
         .context("active Codex SQLite has no accessible WAL; close Codex and retry")?;
-    let _shm = read_handle(&sidecar(source, "-shm"), 3)
-        .context("active Codex SQLite has no accessible shared-memory file; close Codex and retry")?;
+    let _shm = read_handle(&sidecar(source, "-shm"), 3).context(
+        "active Codex SQLite has no accessible shared-memory file; close Codex and retry",
+    )?;
     let source_uri = read_only_uri(source)?;
     let target_name = CString::new(target.to_str().context("non-Unicode snapshot path")?)?;
-    let source_db = Database::open(&source_uri, sqlite::SQLITE_OPEN_READONLY | sqlite::SQLITE_OPEN_URI)?;
-    let target_db = Database::open(&target_name, sqlite::SQLITE_OPEN_READWRITE | sqlite::SQLITE_OPEN_CREATE)?;
+    let source_db = Database::open(
+        &source_uri,
+        sqlite::SQLITE_OPEN_READONLY | sqlite::SQLITE_OPEN_URI,
+    )?;
+    let target_db = Database::open(
+        &target_name,
+        sqlite::SQLITE_OPEN_READWRITE | sqlite::SQLITE_OPEN_CREATE,
+    )?;
     // These handles remain open until the backup has been finished.
     let backup = unsafe {
         sqlite::sqlite3_backup_init(target_db.0, c"main".as_ptr(), source_db.0, c"main".as_ptr())
     };
-    ensure!(!backup.is_null(), "initialize read-only Codex SQLite backup");
+    ensure!(
+        !backup.is_null(),
+        "initialize read-only Codex SQLite backup"
+    );
     let copied = unsafe { sqlite::sqlite3_backup_step(backup, -1) };
     let finished = unsafe { sqlite::sqlite3_backup_finish(backup) };
     ensure!(
@@ -98,9 +113,13 @@ impl Database {
     fn open(path: &CString, flags: i32) -> Result<Self> {
         let mut handle = ptr::null_mut();
         // sqlite3_open_v2 can allocate a handle even if it reports an error.
-        let result = unsafe { sqlite::sqlite3_open_v2(path.as_ptr(), &mut handle, flags, ptr::null()) };
+        let result =
+            unsafe { sqlite::sqlite3_open_v2(path.as_ptr(), &mut handle, flags, ptr::null()) };
         let database = Self(handle);
-        ensure!(result == sqlite::SQLITE_OK, "open Codex SQLite snapshot (SQLite result {result})");
+        ensure!(
+            result == sqlite::SQLITE_OK,
+            "open Codex SQLite snapshot (SQLite result {result})"
+        );
         Ok(database)
     }
 }

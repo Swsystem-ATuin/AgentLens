@@ -42,7 +42,10 @@ fn fixture(home: &Path, relative: &str, bytes: &[u8]) {
 
 #[tokio::test]
 async fn packaged_codex_history_is_discovered_and_reads_active_wal_without_duplicates() {
-    use sqlx::{Connection, SqliteConnection, sqlite::{SqliteConnectOptions, SqliteJournalMode}};
+    use sqlx::{
+        Connection, SqliteConnection,
+        sqlite::{SqliteConnectOptions, SqliteJournalMode},
+    };
     let directory = tempfile::tempdir().unwrap();
     let home = directory.path().join("profile");
     let redirected = directory.path().join("redirected local appdata");
@@ -54,9 +57,13 @@ async fn packaged_codex_history_is_discovered_and_reads_active_wal_without_dupli
     let database = codex.join("thread_history_17.sqlite");
     fs::create_dir_all(&codex).unwrap();
     let mut writer = SqliteConnection::connect_with(
-        &SqliteConnectOptions::new().filename(&database).create_if_missing(true)
+        &SqliteConnectOptions::new()
+            .filename(&database)
+            .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal),
-    ).await.unwrap();
+    )
+    .await
+    .unwrap();
     sqlx::raw_sql(
         "PRAGMA wal_autocheckpoint=0;
          CREATE TABLE threads(id TEXT PRIMARY KEY, name TEXT, originator TEXT, created_at_ms INTEGER, archived INTEGER, rollout_path TEXT);
@@ -72,30 +79,58 @@ async fn packaged_codex_history_is_discovered_and_reads_active_wal_without_dupli
     let compressed = zstd::stream::encode_all(CODEX, 1).unwrap();
     fixture(&home, ".codex/sessions/example.jsonl.zst", &compressed);
     sqlx::query("INSERT INTO threads VALUES(?, 'Catalog title', 'Codex Desktop', NULL, 0, ?)")
-        .bind(duplicate).bind(home.join(".codex/sessions/example.jsonl").to_string_lossy().as_ref())
-        .execute(&mut writer).await.unwrap();
+        .bind(duplicate)
+        .bind(
+            home.join(".codex/sessions/example.jsonl")
+                .to_string_lossy()
+                .as_ref(),
+        )
+        .execute(&mut writer)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO thread_items VALUES(?,'t','replica','agentMessage','{\"type\":\"agentMessage\",\"text\":\"Replicated body\"}',1,1)")
         .bind(duplicate).execute(&mut writer).await.unwrap();
     let wal = codex.join("thread_history_17.sqlite-wal");
     let before = fs::read(&wal).unwrap();
     assert!(!before.is_empty());
 
-    let output = personal(&home, &redirected).arg("--index-only").output().unwrap();
+    let output = personal(&home, &redirected)
+        .arg("--index-only")
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
-    assert!(stdout.contains("storage detected but unsupported"), "{stdout}");
+    assert!(
+        output.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("storage detected but unsupported"),
+        "{stdout}"
+    );
     assert!(stdout.contains("browser session storage"), "{stdout}");
     assert!(stdout.contains("indexed 2 sessions"), "{stdout}");
     assert_eq!(fs::read(&wal).unwrap(), before);
 
     sqlx::query("UPDATE thread_items SET item_json='{\"type\":\"userMessage\",\"text\":\"Updated synthetic text\"}',updated_at_ordinal=3 WHERE item_id='item-1'")
         .execute(&mut writer).await.unwrap();
-    let output = personal(&home, &redirected).args(["--index-only", "--refresh"]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let output = personal(&home, &redirected)
+        .args(["--index-only", "--refresh"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let mut index = SqliteConnection::connect_with(
-        &SqliteConnectOptions::new().filename(redirected.join("AgentLens/index.sqlite"))
-            .read_only(true).immutable(true),
-    ).await.unwrap();
+        &SqliteConnectOptions::new()
+            .filename(redirected.join("AgentLens/index.sqlite"))
+            .read_only(true)
+            .immutable(true),
+    )
+    .await
+    .unwrap();
     let histories: Vec<String> = sqlx::query_scalar(
         "SELECT m.content FROM messages m JOIN sessions s ON s.id=m.session_id WHERE s.external_id='sqlite-only'",
     ).fetch_all(&mut index).await.unwrap();
@@ -104,10 +139,16 @@ async fn packaged_codex_history_is_discovered_and_reads_active_wal_without_dupli
         "SELECT json_extract(raw_metadata,'$.codex_history.originator') FROM sessions WHERE external_id='sqlite-only'",
     ).fetch_one(&mut index).await.unwrap();
     assert_eq!(origin, "codex_work_desktop");
-    let replicas: i64 = sqlx::query_scalar("SELECT count(*) FROM messages WHERE content='Replicated body'")
-        .fetch_one(&mut index).await.unwrap();
+    let replicas: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM messages WHERE content='Replicated body'")
+            .fetch_one(&mut index)
+            .await
+            .unwrap();
     assert_eq!(replicas, 0);
-    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions").fetch_one(&mut index).await.unwrap();
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
+        .fetch_one(&mut index)
+        .await
+        .unwrap();
     assert_eq!(sessions, 2);
     index.close().await.unwrap();
     writer.close().await.unwrap();
@@ -148,7 +189,10 @@ fn native_launcher_rebuilds_and_serves_usage_and_releases_its_port_and_lock() {
     drop(reserved);
     assert!(!appdata.join("AgentLens/index.sqlite").exists());
 
-    let first = personal(&home, &appdata).arg("--index-only").output().unwrap();
+    let first = personal(&home, &appdata)
+        .arg("--index-only")
+        .output()
+        .unwrap();
     assert!(
         first.status.success(),
         "{}",
@@ -169,7 +213,8 @@ fn native_launcher_rebuilds_and_serves_usage_and_releases_its_port_and_lock() {
             server.0.try_wait().unwrap().is_none(),
             "personal server exited early"
         );
-        if let Ok(mut connection) = TcpStream::connect_timeout(&address, Duration::from_millis(100)) {
+        if let Ok(mut connection) = TcpStream::connect_timeout(&address, Duration::from_millis(100))
+        {
             connection
                 .set_read_timeout(Some(Duration::from_secs(10)))
                 .unwrap();
@@ -223,7 +268,10 @@ fn native_launcher_imports_archived_compressed_codex_beside_a_corrupt_rollout() 
     fixture(&home, corrupt, b"not a Zstandard frame");
     fixture(&home, ignored, b"unrelated");
 
-    let output = personal(&home, &appdata).arg("--index-only").output().unwrap();
+    let output = personal(&home, &appdata)
+        .arg("--index-only")
+        .output()
+        .unwrap();
     assert!(
         output.status.success(),
         "{}",
@@ -233,7 +281,10 @@ fn native_launcher_imports_archived_compressed_codex_beside_a_corrupt_rollout() 
     assert!(summary.contains("indexed 1 sessions"), "{summary}");
     assert!(summary.contains("; 1 errors;"), "{summary}");
     assert_eq!(fs::read(home.join(archive)).unwrap(), frames);
-    assert_eq!(fs::read(home.join(corrupt)).unwrap(), b"not a Zstandard frame");
+    assert_eq!(
+        fs::read(home.join(corrupt)).unwrap(),
+        b"not a Zstandard frame"
+    );
 }
 
 #[test]
@@ -243,13 +294,27 @@ fn personal_refresh_preserves_existing_rollout_if_the_new_tail_is_incomplete() {
     let appdata = directory.path().join("local data");
     let path = ".codex/sessions/growing.jsonl";
     fixture(&home, path, CODEX);
-    let initial = personal(&home, &appdata).arg("--index-only").output().unwrap();
-    assert!(initial.status.success(), "{}", String::from_utf8_lossy(&initial.stderr));
+    let initial = personal(&home, &appdata)
+        .arg("--index-only")
+        .output()
+        .unwrap();
+    assert!(
+        initial.status.success(),
+        "{}",
+        String::from_utf8_lossy(&initial.stderr)
+    );
     let mut truncated = CODEX.to_vec();
     truncated.extend_from_slice(b"\n{\"type\":\"response_item\"");
     fixture(&home, path, &truncated);
-    let refreshed = personal(&home, &appdata).args(["--refresh", "--index-only"]).output().unwrap();
-    assert!(refreshed.status.success(), "{}", String::from_utf8_lossy(&refreshed.stderr));
+    let refreshed = personal(&home, &appdata)
+        .args(["--refresh", "--index-only"])
+        .output()
+        .unwrap();
+    assert!(
+        refreshed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&refreshed.stderr)
+    );
     let output = String::from_utf8_lossy(&refreshed.stdout);
     assert!(output.contains("1 errors"), "{output}");
     assert!(output.contains("history indexed (1 sessions"), "{output}");
@@ -292,7 +357,10 @@ fn native_launcher_refuses_hardlinked_storage_files() {
     fs::create_dir_all(&storage).unwrap();
     fs::hard_link(home.join(relative), storage.join("index.sqlite")).unwrap();
 
-    let output = personal(&home, &appdata).arg("--index-only").output().unwrap();
+    let output = personal(&home, &appdata)
+        .arg("--index-only")
+        .output()
+        .unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("without other links"));
     assert_eq!(fs::read(home.join(relative)).unwrap(), CODEX);

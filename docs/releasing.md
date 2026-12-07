@@ -57,6 +57,12 @@ GitHub Release with `AgentLens-windows-x64.zip` and its SHA-256 checksum. Leave
 release creation to the workflow for those tags. Retain the matching tag as the
 source for the package. The private mirror does not participate in this workflow.
 
+## Upgrade to 0.4.0
+
+- Rerun the Windows personal launcher or run `agent-lens personal --refresh` to discover supported Windows Codex history projections alongside rollouts.
+- ChatGPT desktop browser storage is detected but is not supported for transcript import.
+- Existing deployment indexes can be kept; no full rebuild is required.
+
 ## Upgrade to 0.3.0
 
 - On Windows x64, extract the release ZIP and run **Start AgentLens.cmd**. The

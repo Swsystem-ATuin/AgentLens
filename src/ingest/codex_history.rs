@@ -34,7 +34,9 @@ pub(super) async fn import(
     };
     for (path, state) in &history.diagnostics {
         report.files_seen += 1;
-        if state.starts_with("access failed") { report.errors += 1; }
+        if state.starts_with("access failed") {
+            report.errors += 1;
+        }
         status(path, state, sanitizer, diagnostics);
     }
     let mut indexed = 0;
@@ -92,13 +94,26 @@ pub(super) async fn import(
         let updated = safe(thread.updated);
         let model = safe(thread.model);
         let mut hasher = blake3::Hasher::new();
-        hasher.update(json!([metadata, title, started, updated, model, path]).to_string().as_bytes());
+        hasher.update(
+            json!([metadata, title, started, updated, model, path])
+                .to_string()
+                .as_bytes(),
+        );
         for (_, record) in &records {
             let evidence = match record {
-                NormalizedRecord::Message { timestamp, role, content, raw_json, .. } =>
-                    json!([timestamp, role, content, raw_json]),
-                NormalizedRecord::TurnEvent { timestamp, kind, raw_json, .. } =>
-                    json!([timestamp, kind, raw_json]),
+                NormalizedRecord::Message {
+                    timestamp,
+                    role,
+                    content,
+                    raw_json,
+                    ..
+                } => json!([timestamp, role, content, raw_json]),
+                NormalizedRecord::TurnEvent {
+                    timestamp,
+                    kind,
+                    raw_json,
+                    ..
+                } => json!([timestamp, kind, raw_json]),
                 _ => continue,
             };
             hasher.update(evidence.to_string().as_bytes());
@@ -120,9 +135,18 @@ pub(super) async fn import(
             .bind(started).bind(updated).bind(model).bind(title.as_deref().unwrap_or(&external))
             .bind(&title).bind(raw.to_string()).fetch_one(&mut *tx).await?;
         if prior.is_some() {
-            for table in ["messages", "tool_calls", "usage_events", "session_usage", "turn_events", "turns"] {
+            for table in [
+                "messages",
+                "tool_calls",
+                "usage_events",
+                "session_usage",
+                "turn_events",
+                "turns",
+            ] {
                 sqlx::query(&format!("DELETE FROM {table} WHERE session_id=?"))
-                    .bind(session_id).execute(&mut *tx).await?;
+                    .bind(session_id)
+                    .execute(&mut *tx)
+                    .await?;
             }
         }
         let mut records = SourceRecords::Buffered(records);
@@ -134,7 +158,9 @@ pub(super) async fn import(
                 report.sessions += 1;
                 indexed += 1;
             }
-            Err(_) => { report.errors += 1; }
+            Err(_) => {
+                report.errors += 1;
+            }
         }
     }
     history.close().await?;
@@ -142,7 +168,9 @@ pub(super) async fn import(
         println!("Codex SQLite: history indexed ({indexed} sessions updated).");
     }
     if overlaps != 0 && diagnostics {
-        println!("Codex SQLite: {overlaps} threads already covered by rollouts; catalog metadata was checked, and rollout transcripts were retained.");
+        println!(
+            "Codex SQLite: {overlaps} threads already covered by rollouts; catalog metadata was checked, and rollout transcripts were retained."
+        );
     }
     Ok(())
 }

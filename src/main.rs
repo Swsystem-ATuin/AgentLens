@@ -30,7 +30,11 @@ use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "agent-lens", version, about = "Local observability for coding agents")]
+#[command(
+    name = "agent-lens",
+    version,
+    about = "Local observability for coding agents"
+)]
 struct Cli {
     #[arg(long, env = "AGENT_LENS_DB", default_value = "agent-lens.sqlite")]
     database: PathBuf,
@@ -325,7 +329,16 @@ async fn main() -> Result<()> {
             index_only,
             no_browser,
             refresh,
-        } => personal::run(port, index_only, no_browser, refresh, cli.redaction_file.as_deref()).await?,
+        } => {
+            personal::run(
+                port,
+                index_only,
+                no_browser,
+                refresh,
+                cli.redaction_file.as_deref(),
+            )
+            .await?
+        }
         Command::Rebuild {
             data,
             codex_home,

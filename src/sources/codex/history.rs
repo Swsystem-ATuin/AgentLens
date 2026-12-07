@@ -81,7 +81,11 @@ fn ordinary(path: &Path, directory: bool) -> Result<bool> {
     use std::os::windows::fs::MetadataExt;
     match path.symlink_metadata() {
         Ok(metadata) => Ok(metadata.file_attributes() & 0x400 == 0
-            && if directory { metadata.is_dir() } else { metadata.is_file() }),
+            && if directory {
+                metadata.is_dir()
+            } else {
+                metadata.is_file()
+            }),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error).context("inspect Codex SQLite location"),
     }
@@ -98,10 +102,10 @@ async fn columns(connection: &mut SqliteConnection, table: &str) -> Result<HashS
 // All proposed column and table identifiers are internal constants; only
 // identifiers present in the selected schema are used.
 fn col(columns: &HashSet<String>, choices: &[&str]) -> String {
-    choices.iter().find(|name| columns.contains(**name)).map_or_else(
-        || "NULL".into(),
-        |name| format!("CAST([{name}] AS TEXT)"),
-    )
+    choices
+        .iter()
+        .find(|name| columns.contains(**name))
+        .map_or_else(|| "NULL".into(), |name| format!("CAST([{name}] AS TEXT)"))
 }
 
 impl History {
@@ -116,7 +120,8 @@ impl History {
             let home = home.canonicalize()?;
             let source = home.to_string_lossy().to_lowercase();
             ensure!(
-                !root.strip_prefix(source.trim_end_matches('\\'))
+                !root
+                    .strip_prefix(source.trim_end_matches('\\'))
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\')),
                 "temporary SQLite snapshot directory must be outside Codex history"
             );
@@ -139,15 +144,22 @@ impl History {
         for (index, path) in candidates.into_iter().enumerate() {
             match history.add(&path, index).await {
                 Ok(true) => history.diagnostics.push((path, "history available")),
-                Ok(false) => history.diagnostics.push((path, "storage detected but unsupported schema")),
-                Err(_) => history.diagnostics.push((path, "access failed or unreadable SQLite snapshot")),
+                Ok(false) => history
+                    .diagnostics
+                    .push((path, "storage detected but unsupported schema")),
+                Err(_) => history
+                    .diagnostics
+                    .push((path, "access failed or unreadable SQLite snapshot")),
             }
         }
         Ok(history)
     }
 
     async fn add(&mut self, path: &Path, index: usize) -> Result<bool> {
-        ensure!(ordinary(path, false)?, "not a regular Codex SQLite history file");
+        ensure!(
+            ordinary(path, false)?,
+            "not a regular Codex SQLite history file"
+        );
         let target = self._scratch.path().join(format!("{index}.sqlite"));
         let source = path.to_owned();
         let work_target = target.clone();
@@ -164,27 +176,36 @@ impl History {
         if has_threads {
             let fields = [
                 &["id", "thread_id"][..],
-                &["title", "name"], &["originator"], &["source"], &["thread_source"],
-                &["created_at_ms", "created_at"], &["updated_at_ms", "updated_at"],
-                &["archived", "archived_at"], &["model"],
+                &["title", "name"],
+                &["originator"],
+                &["source"],
+                &["thread_source"],
+                &["created_at_ms", "created_at"],
+                &["updated_at_ms", "updated_at"],
+                &["archived", "archived_at"],
+                &["model"],
             ];
             let projection = fields.map(|choices| col(&threads, choices)).join(",");
             let rows = sqlx::query(&format!("SELECT {projection} FROM threads"))
-                .fetch_all(&mut connection).await?;
+                .fetch_all(&mut connection)
+                .await?;
             for row in rows {
                 if let Some(id) = row.try_get::<Option<String>, _>(0)?
                     && !id.is_empty()
                 {
                     self.threads.entry(id).or_insert(Thread {
                         path: path.to_owned(),
-                        title: row.try_get::<Option<String>, _>(1)?
+                        title: row
+                            .try_get::<Option<String>, _>(1)?
                             .and_then(|title| sanitized_title(&title, 160)),
                         originator: label(row.try_get(2)?),
                         source: label(row.try_get(3)?),
                         thread_source: label(row.try_get(4)?),
                         created: time(row.try_get(5)?),
                         updated: time(row.try_get(6)?),
-                        archived: row.try_get::<Option<String>, _>(7)?.map(|value| value != "0" && value != "false"),
+                        archived: row
+                            .try_get::<Option<String>, _>(7)?
+                            .map(|value| value != "0" && value != "false"),
                         model: row.try_get(8)?,
                     });
                 }
@@ -195,24 +216,40 @@ impl History {
                 .fetch_all(&mut connection).await?;
             for id in rows.into_iter().filter(|id| !id.is_empty()) {
                 self.threads.entry(id).or_insert_with(|| Thread {
-                    path: path.to_owned(), title: None, originator: None, source: None,
-                    thread_source: None, created: None, updated: None, archived: None, model: None,
+                    path: path.to_owned(),
+                    title: None,
+                    originator: None,
+                    source: None,
+                    thread_source: None,
+                    created: None,
+                    updated: None,
+                    archived: None,
+                    model: None,
                 });
             }
             let fields = [
-                &["item_id"][..], &["turn_id"], &["item_json"], &["item_type"],
-                &["rollout_ordinal", "ordinal"], &["updated_at_ordinal", "rollout_ordinal", "ordinal"],
+                &["item_id"][..],
+                &["turn_id"],
+                &["item_json"],
+                &["item_type"],
+                &["rollout_ordinal", "ordinal"],
+                &["updated_at_ordinal", "rollout_ordinal", "ordinal"],
                 &["created_at_ms", "started_at_ms", "created_at"],
             ];
             let projection = fields.map(|choices| col(&items, choices)).join(",");
-            Some(format!("SELECT {projection} FROM thread_items WHERE thread_id=?"))
+            Some(format!(
+                "SELECT {projection} FROM thread_items WHERE thread_id=?"
+            ))
         } else {
             None
         };
         let turns_query = (turns.contains("thread_id") && turns.contains("turn_id")).then(|| {
             let fields = [
-                &["turn_id"][..], &["rollout_ordinal", "ordinal"], &["rollout_end_ordinal"],
-                &["status"], &["started_at", "started_at_ms"],
+                &["turn_id"][..],
+                &["rollout_ordinal", "ordinal"],
+                &["rollout_end_ordinal"],
+                &["status"],
+                &["started_at", "started_at_ms"],
                 &["completed_at", "completed_at_ms"],
             ];
             let projection = fields.map(|choices| col(&turns, choices)).join(",");
@@ -220,7 +257,10 @@ impl History {
         });
         if has_threads || has_items {
             self.catalogs.push(Catalog {
-                connection, path: path.to_owned(), items: items_query, turns: turns_query,
+                connection,
+                path: path.to_owned(),
+                items: items_query,
+                turns: turns_query,
             });
             Ok(true)
         } else {
@@ -239,50 +279,81 @@ impl History {
         let mut events = BTreeMap::new();
         for catalog in &mut self.catalogs {
             if let Some(query) = &catalog.turns {
-                for row in sqlx::query(query).bind(thread).fetch_all(&mut catalog.connection).await? {
-                    let Some(id) = row.try_get::<Option<String>, _>(0)? else { continue };
+                for row in sqlx::query(query)
+                    .bind(thread)
+                    .fetch_all(&mut catalog.connection)
+                    .await?
+                {
+                    let Some(id) = row.try_get::<Option<String>, _>(0)? else {
+                        continue;
+                    };
                     let start = number(row.try_get(1)?);
                     let end: Option<String> = row.try_get(2)?;
                     let status: Option<String> = row.try_get(3)?;
                     let started = time(row.try_get(4)?);
                     let completed = time(row.try_get(5)?);
-                    events.entry((id.clone(), 0)).or_insert_with(|| turn(start, 0, &id, "started", started));
+                    events
+                        .entry((id.clone(), 0))
+                        .or_insert_with(|| turn(start, 0, &id, "started", started));
                     let kind = match status.as_deref() {
                         Some("completed" | "complete") => "completed",
                         Some("interrupted" | "aborted" | "failed") => "interrupted",
                         _ => continue,
                     };
                     if let Some(end) = end.and_then(|ordinal| ordinal.parse().ok()) {
-                        events.entry((id.clone(), 2)).or_insert_with(|| turn(end, 2, &id, kind, completed));
+                        events
+                            .entry((id.clone(), 2))
+                            .or_insert_with(|| turn(end, 2, &id, kind, completed));
                     }
                 }
             }
-            let Some(query) = &catalog.items else { continue };
-            let rows = sqlx::query(query).bind(thread).fetch_all(&mut catalog.connection).await?;
+            let Some(query) = &catalog.items else {
+                continue;
+            };
+            let rows = sqlx::query(query)
+                .bind(thread)
+                .fetch_all(&mut catalog.connection)
+                .await?;
             for row in rows {
-                let Some(id) = row.try_get::<Option<String>, _>(0)? else { continue };
+                let Some(id) = row.try_get::<Option<String>, _>(0)? else {
+                    continue;
+                };
                 let turn: Option<String> = row.try_get(1)?;
-                let Some(raw) = row.try_get::<Option<String>, _>(2)? else { continue };
+                let Some(raw) = row.try_get::<Option<String>, _>(2)? else {
+                    continue;
+                };
                 let value: Value = match serde_json::from_str(&raw) {
                     Ok(value) => value,
-                    Err(_) => { malformed += 1; continue; }
+                    Err(_) => {
+                        malformed += 1;
+                        continue;
+                    }
                 };
                 let kind: Option<String> = row.try_get(3)?;
-                let Some((role, content)) = message(&value, kind.as_deref()) else { continue };
+                let Some((role, content)) = message(&value, kind.as_deref()) else {
+                    continue;
+                };
                 let order = number(row.try_get(4)?);
                 let updated = number(row.try_get(5)?);
                 let item = Item {
-                    updated, order, phase: 1, id: id.clone(),
+                    updated,
+                    order,
+                    phase: 1,
+                    id: id.clone(),
                     record: NormalizedRecord::Message {
                         timestamp: time(row.try_get(6)?),
                         role: role.into(),
                         content,
                         opens_turn: role == "user",
-                        raw_json: json!({"type":"codex_sqlite_item","turn_id":turn,"item_id":id}).to_string(),
+                        raw_json: json!({"type":"codex_sqlite_item","turn_id":turn,"item_id":id})
+                            .to_string(),
                     },
                 };
                 let key = (turn, id);
-                if items.get(&key).is_none_or(|prior: &Item| updated > prior.updated) {
+                if items
+                    .get(&key)
+                    .is_none_or(|prior: &Item| updated > prior.updated)
+                {
                     first_path.get_or_insert_with(|| catalog.path.clone());
                     items.insert(key, item);
                 }
@@ -291,8 +362,11 @@ impl History {
         let mut items: Vec<_> = items.into_values().collect();
         items.extend(events.into_values());
         items.sort_by(|a, b| (a.order, a.phase, &a.id).cmp(&(b.order, b.phase, &b.id)));
-        let records = items.into_iter().enumerate()
-            .map(|(index, item)| (index as i64, item.record)).collect();
+        let records = items
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| (index as i64, item.record))
+            .collect();
         Ok((records, first_path, malformed))
     }
 
@@ -322,14 +396,18 @@ fn turn(order: i64, phase: u8, id: &str, kind: &'static str, timestamp: Option<S
 }
 
 fn number(value: Option<String>) -> i64 {
-    value.and_then(|value| value.parse().ok()).unwrap_or_default()
+    value
+        .and_then(|value| value.parse().ok())
+        .unwrap_or_default()
 }
 
 fn label(value: Option<String>) -> Option<String> {
     value.filter(|value| {
         !value.is_empty()
             && value.len() <= 120
-            && value.chars().all(|ch| ch.is_alphanumeric() || " _-.".contains(ch))
+            && value
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || " _-.".contains(ch))
     })
 }
 
@@ -342,7 +420,9 @@ fn time(value: Option<String>) -> Option<String> {
         }
         return DateTime::<Utc>::from_timestamp(epoch, 0).map(|time| time.to_rfc3339());
     }
-    DateTime::parse_from_rfc3339(&value).ok().map(|time| time.to_rfc3339())
+    DateTime::parse_from_rfc3339(&value)
+        .ok()
+        .map(|time| time.to_rfc3339())
 }
 
 fn message(value: &Value, kind: Option<&str>) -> Option<(&'static str, String)> {
@@ -353,9 +433,17 @@ fn message(value: &Value, kind: Option<&str>) -> Option<(&'static str, String)> 
     };
     let content = value["text"].as_str().map(str::to_owned).or_else(|| {
         let parts = value["content"].as_array()?;
-        let text = parts.iter().filter(|part| {
-            matches!(part["type"].as_str(), Some("text" | "input_text" | "output_text"))
-        }).filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n");
+        let text = parts
+            .iter()
+            .filter(|part| {
+                matches!(
+                    part["type"].as_str(),
+                    Some("text" | "input_text" | "output_text")
+                )
+            })
+            .filter_map(|part| part["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
         Some(text)
     })?;
     (!content.is_empty()).then_some((role, content))

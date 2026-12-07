@@ -34,11 +34,19 @@ pub(crate) async fn run(
     let mask_paths = redaction_file.is_some();
     let locations = profiles::discover(&profile, Path::new(&app_data), mask_paths);
     let mut homes = discover(&profile)?;
-    let mut roots: Vec<_> = homes.iter().map(|(_, path)| directory_location(path)).collect::<Result<_>>()?;
+    let mut roots: Vec<_> = homes
+        .iter()
+        .map(|(_, path)| directory_location(path))
+        .collect::<Result<_>>()?;
     if override_path(&["AGENT_LENS_CODEX_HOME", "CODEX_HOME"]).is_none() {
         for candidate in locations.codex {
             match directory_location(&candidate) {
-                Ok(path) if !roots.iter().any(|root| root.to_string_lossy().eq_ignore_ascii_case(&path.to_string_lossy())) => {
+                Ok(path)
+                    if !roots.iter().any(|root| {
+                        root.to_string_lossy()
+                            .eq_ignore_ascii_case(&path.to_string_lossy())
+                    }) =>
+                {
                     roots.push(path);
                     homes.push((Adapter::Codex, candidate));
                 }
@@ -98,20 +106,33 @@ pub(crate) async fn run(
     };
     for (adapter, path) in &homes {
         println!("Found {}", adapter.display_name());
-        profiles::report(adapter.display_name(), "history location detected; checking recordings", path, mask_paths);
+        profiles::report(
+            adapter.display_name(),
+            "history location detected; checking recordings",
+            path,
+            mask_paths,
+        );
     }
     let database = storage.join("index.sqlite");
     if refresh && database.is_file() {
         let policy = redaction::Policy::load(redaction_file)?;
         let pool = db::open(&database).await?;
-        let report = ingest::ingest_sources(&pool, ingest::SourceInput::Personal(&homes), &policy).await;
+        let report =
+            ingest::ingest_sources(&pool, ingest::SourceInput::Personal(&homes), &policy).await;
         pool.close().await;
         let report = report?;
-        println!("Personal refresh: {} sessions updated; {} sources unchanged; {} errors.",
-            report.sessions, report.skipped, report.errors);
+        println!(
+            "Personal refresh: {} sessions updated; {} sources unchanged; {} errors.",
+            report.sessions, report.skipped, report.errors
+        );
     } else {
         println!("Rebuilding the personal usage index...");
-        crate::rebuild_index(&database, ingest::SourceInput::Personal(&homes), redaction_file).await?;
+        crate::rebuild_index(
+            &database,
+            ingest::SourceInput::Personal(&homes),
+            redaction_file,
+        )
+        .await?;
     }
     let pool = db::open(&database).await?;
     let counts: Vec<(String, i64)> = sqlx::query_as(
@@ -153,9 +174,17 @@ pub(crate) async fn run(
 
 fn discover(profile: &Path) -> Result<Vec<(Adapter, PathBuf)>> {
     let candidates: [(Adapter, &str, &[&str]); 3] = [
-        (Adapter::Codex, ".codex", &["AGENT_LENS_CODEX_HOME", "CODEX_HOME"]),
+        (
+            Adapter::Codex,
+            ".codex",
+            &["AGENT_LENS_CODEX_HOME", "CODEX_HOME"],
+        ),
         (Adapter::Gemini, ".gemini", &["AGENT_LENS_GEMINI_HOME"]),
-        (Adapter::Hermes, ".hermes", &["AGENT_LENS_HERMES_HOME", "HERMES_HOME"]),
+        (
+            Adapter::Hermes,
+            ".hermes",
+            &["AGENT_LENS_HERMES_HOME", "HERMES_HOME"],
+        ),
     ];
     let mut homes = Vec::new();
     let mut locations: Vec<PathBuf> = Vec::new();

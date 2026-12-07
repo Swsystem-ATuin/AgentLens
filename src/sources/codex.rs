@@ -468,7 +468,9 @@ pub(crate) fn optional_directory(path: &Path) -> Result<bool> {
 }
 
 pub(crate) fn is_rollout(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| extension == "jsonl") || is_compressed_rollout(path)
+    path.extension()
+        .is_some_and(|extension| extension == "jsonl")
+        || is_compressed_rollout(path)
 }
 
 fn is_compressed_rollout(path: &Path) -> bool {
@@ -485,8 +487,8 @@ fn rollout_reader<'a>(
 ) -> Result<Box<dyn BufRead + Send + 'a>> {
     let bytes = BufReader::new(bytes);
     if is_compressed_rollout(path) {
-        let decoder =
-            zstd::stream::read::Decoder::with_buffer(bytes).context("open compressed Codex rollout")?;
+        let decoder = zstd::stream::read::Decoder::with_buffer(bytes)
+            .context("open compressed Codex rollout")?;
         Ok(Box::new(BufReader::new(decoder)))
     } else {
         Ok(Box::new(bytes))

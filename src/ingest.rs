@@ -11,10 +11,10 @@ use std::{
 };
 use walkdir::WalkDir;
 
-#[cfg(test)]
-mod regression;
 #[cfg(windows)]
 mod codex_history;
+#[cfg(test)]
+mod regression;
 
 #[derive(sqlx::FromRow)]
 struct SourceCheckpoint {
@@ -131,13 +131,20 @@ async fn ingest_data_root_run(
     sqlx::query("INSERT INTO index_metadata(key,value) VALUES('redaction_policy',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(&policy.fingerprint).execute(&mut *transaction).await?;
     let mut report = IngestReport::default();
     let personal = matches!(input, SourceInput::Personal(_));
-    let primary_codex = discovered.homes.iter().find(|home| home.adapter == Adapter::Codex);
+    let primary_codex = discovered
+        .homes
+        .iter()
+        .find(|home| home.adapter == Adapter::Codex);
     #[cfg(windows)]
     let mut histories = std::collections::BTreeMap::<i64, (String, Vec<PathBuf>)>::new();
     for home in &discovered.homes {
         let adapter = home.adapter;
         let merge_codex = cfg!(windows) && personal && adapter == Adapter::Codex;
-        let origin = if merge_codex { primary_codex.unwrap_or(home) } else { home };
+        let origin = if merge_codex {
+            primary_codex.unwrap_or(home)
+        } else {
+            home
+        };
         let key = crate::identity::source_id(
             adapter.kind(),
             &origin.host,
@@ -244,12 +251,14 @@ async fn ingest_data_root_run(
                         codex_history_path_status(error.path().unwrap_or(&dir), &sanitizer);
                         continue;
                     }
-                    Err(error) => return Err(anyhow::anyhow!(
-                        "source traversal failed: {}",
-                        error
-                            .io_error()
-                            .map_or(std::io::ErrorKind::Other, std::io::Error::kind)
-                    )),
+                    Err(error) => {
+                        return Err(anyhow::anyhow!(
+                            "source traversal failed: {}",
+                            error
+                                .io_error()
+                                .map_or(std::io::ErrorKind::Other, std::io::Error::kind)
+                        ));
+                    }
                 };
                 if merge_codex && entry.path_is_symlink() && !entry.file_type().is_dir() {
                     report.errors += 1;
@@ -323,10 +332,18 @@ async fn ingest_data_root_run(
         }
         if adapter == Adapter::Codex {
             apply_codex_titles(
-                &mut transaction, instance, &home.path, &sanitizer, !merge_codex || home.path == origin.path,
-            ).await?;
+                &mut transaction,
+                instance,
+                &home.path,
+                &sanitizer,
+                !merge_codex || home.path == origin.path,
+            )
+            .await?;
             #[cfg(windows)]
-            histories.entry(instance).or_insert_with(|| (source_key.clone(), Vec::new())).1
+            histories
+                .entry(instance)
+                .or_insert_with(|| (source_key.clone(), Vec::new()))
+                .1
                 .push(home.path.clone());
         }
         for (rule, count) in sanitizer.counts() {
@@ -338,8 +355,16 @@ async fn ingest_data_root_run(
     for (instance, (key, homes)) in histories {
         let sanitizer = policy.for_source(&key);
         codex_history::import(
-            &mut transaction, run, instance, &key, &homes, &sanitizer, &mut report, personal,
-        ).await?;
+            &mut transaction,
+            run,
+            instance,
+            &key,
+            &homes,
+            &sanitizer,
+            &mut report,
+            personal,
+        )
+        .await?;
         for (rule, count) in sanitizer.counts() {
             sqlx::query("INSERT INTO redaction_audit(ingest_run_id,source_key,policy_version,rule_id,replacement_count) VALUES(?,?,?,?,?)")
                 .bind(run).bind(&key).bind(&policy.fingerprint).bind(rule).bind(count.min(i64::MAX as u64) as i64).execute(&mut *transaction).await?;

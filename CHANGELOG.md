@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-07
+
 ### Added
 
 - Discover standard and packaged Windows Codex history, merge supported SQLite projections with personal rollout indexing, and report ChatGPT desktop browser storage as unsupported for transcript import.

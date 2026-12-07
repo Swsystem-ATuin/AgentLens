@@ -417,14 +417,12 @@ impl Rebuild {
             .context("checkpoint staged SQLite index")?;
         ensure!(checkpoint.0 == 0, "staged SQLite index is busy");
         self.pool.close().await;
-        remove_sidecars(&self.staged_path)
-            .await
-            .with_context(|| {
-                format!(
-                    "remove staged SQLite sidecars {}",
-                    self.staged_path.display()
-                )
-            })?;
+        remove_sidecars(&self.staged_path).await.with_context(|| {
+            format!(
+                "remove staged SQLite sidecars {}",
+                self.staged_path.display()
+            )
+        })?;
 
         prepare_target_for_replacement(&self.target_path).await?;
         retry_after_close(|| std::fs::rename(&self.staged_path, &self.target_path))
@@ -455,12 +453,17 @@ async fn prepare_target_for_replacement(path: &Path) -> Result<()> {
         let mode: String = sqlx::query_scalar("PRAGMA journal_mode=DELETE")
             .fetch_one(&mut connection)
             .await
-            .context("retire WAL for existing SQLite index; stop the web server and retry rebuild")?;
+            .context(
+                "retire WAL for existing SQLite index; stop the web server and retry rebuild",
+            )?;
         ensure!(
             mode == "delete",
             "existing SQLite index is busy; stop the web server and retry rebuild"
         );
-        connection.close().await.context("close checkpoint connection")?;
+        connection
+            .close()
+            .await
+            .context("close checkpoint connection")?;
     } else {
         remove_sidecars(path)
             .await

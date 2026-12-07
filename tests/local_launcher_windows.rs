@@ -125,7 +125,10 @@ fn windows_launcher_refuses_missing_sources_overlapping_storage_and_busy_ports()
     let home = sandbox.path().join("home");
     let appdata = sandbox.path().join("appdata");
     fs::create_dir(&home).unwrap();
-    let output = launcher(&home, &appdata).arg("-IndexOnly").output().unwrap();
+    let output = launcher(&home, &appdata)
+        .arg("-IndexOnly")
+        .output()
+        .unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("No supported agent homes"));
     assert!(!appdata.exists());
@@ -161,7 +164,10 @@ fn windows_launcher_refuses_hardlinked_storage_files() {
     fs::create_dir_all(appdata.join("AgentLens")).unwrap();
     fs::hard_link(home.join(relative), appdata.join("AgentLens/index.sqlite")).unwrap();
 
-    let output = launcher(&home, &appdata).arg("-IndexOnly").output().unwrap();
+    let output = launcher(&home, &appdata)
+        .arg("-IndexOnly")
+        .output()
+        .unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("Expected a regular launcher file"));
     assert_eq!(fs::read(home.join(relative)).unwrap(), CODEX);
@@ -224,10 +230,16 @@ fn windows_launcher_serves_usage_and_releases_server_and_lock_on_console_interru
             assert!(response.starts_with("HTTP/1.1 200"));
             break;
         }
-        assert!(Instant::now() < deadline, "usage server did not become ready");
+        assert!(
+            Instant::now() < deadline,
+            "usage server did not become ready"
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
-    let output = launcher(&home, &appdata).arg("-IndexOnly").output().unwrap();
+    let output = launcher(&home, &appdata)
+        .arg("-IndexOnly")
+        .output()
+        .unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("Cannot lock personal storage"));
 
@@ -237,10 +249,16 @@ fn windows_launcher_serves_usage_and_releases_server_and_lock_on_console_interru
     assert_ne!(delivered, 0, "{}", std::io::Error::last_os_error());
     let deadline = Instant::now() + Duration::from_secs(10);
     while process.0.try_wait().unwrap().is_none() || TcpStream::connect(address).is_ok() {
-        assert!(Instant::now() < deadline, "launcher left the server running");
+        assert!(
+            Instant::now() < deadline,
+            "launcher left the server running"
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
-    let output = launcher(&home, &appdata).arg("-IndexOnly").output().unwrap();
+    let output = launcher(&home, &appdata)
+        .arg("-IndexOnly")
+        .output()
+        .unwrap();
     assert!(
         output.status.success(),
         "{}",
