@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- Eliminate the Windows OIDC secret-reader unreachable-code warning while preserving rejection of unsupported file protection; Windows builds now reject compiler warnings and test this rejection.
+- Update the locked `pin-project-lite` dependency from withdrawn 0.2.17 to non-yanked 0.2.19 to remove the source-packaging warning.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

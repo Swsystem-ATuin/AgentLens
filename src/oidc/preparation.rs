@@ -2,7 +2,9 @@
 use super::{ClientAuthentication, Configuration, discovery, protocol::Protocol};
 use anyhow::{Result, ensure};
 use openidconnect::ClientSecret;
-use std::{io::Read, path::Path, time::Duration};
+#[cfg(unix)]
+use std::io::Read;
+use std::{path::Path, time::Duration};
 
 fn secret(config: &Configuration) -> Result<Option<ClientSecret>> {
     let ClientAuthentication::ClientSecretBasic { secret_file } = &config.client_authentication
@@ -33,25 +35,30 @@ fn read_secret(path: &Path) -> Result<ClientSecret> {
             failure()
         );
     }
-    #[cfg(not(unix))]
-    anyhow::bail!("OIDC client secret file protection is unsupported on this platform");
-    let mut bytes = Vec::new();
-    file.take(4099)
-        .read_to_end(&mut bytes)
-        .map_err(|_| failure())?;
-    if bytes.last() == Some(&b'\n') {
-        bytes.pop();
-        if bytes.last() == Some(&b'\r') {
+    #[cfg(unix)]
+    {
+        let mut bytes = Vec::new();
+        file.take(4099)
+            .read_to_end(&mut bytes)
+            .map_err(|_| failure())?;
+        if bytes.last() == Some(&b'\n') {
             bytes.pop();
+            if bytes.last() == Some(&b'\r') {
+                bytes.pop();
+            }
         }
+        let value = String::from_utf8(bytes).map_err(|_| failure())?;
+        ensure!(
+            !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control),
+            "{}",
+            failure()
+        );
+        Ok(ClientSecret::new(value))
     }
-    let value = String::from_utf8(bytes).map_err(|_| failure())?;
-    ensure!(
-        !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control),
-        "{}",
-        failure()
-    );
-    Ok(ClientSecret::new(value))
+    #[cfg(not(unix))]
+    {
+        anyhow::bail!("OIDC client secret file protection is unsupported on this platform")
+    }
 }
 
 pub(super) async fn prepare(config: &Configuration) -> Result<Protocol> {
@@ -79,7 +86,7 @@ pub(super) async fn prepare_with_client(
     Protocol::from_documents(config, &metadata, &jwks, secret)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
