@@ -57,6 +57,11 @@ GitHub Release with `AgentLens-windows-x64.zip` and its SHA-256 checksum. Leave
 release creation to the workflow for those tags. Retain the matching tag as the
 source for the package. The private mirror does not participate in this workflow.
 
+## Upgrade to 0.5.0
+
+- This release removes Windows compiler and source-package dependency warnings. No database migration or index rebuild is required.
+- OIDC client-secret file protection on non-Unix platforms remains unsupported and fails closed.
+
 ## Upgrade to 0.4.0
 
 - Rerun the Windows personal launcher or run `agent-lens personal --refresh` to discover supported Windows Codex history projections alongside rollouts.

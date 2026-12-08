@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
 ### Fixed
 
 - Eliminate the Windows OIDC secret-reader unreachable-code warning while preserving rejection of unsupported file protection; Windows builds now reject compiler warnings and test this rejection.
