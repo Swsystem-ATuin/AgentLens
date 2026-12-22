@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- Require complete branch synchronization checks between both Git remotes at the start of repository work, after pushes, and before handoff.
+
 ## [0.5.0] - 2026-12-08
 
 ### Fixed

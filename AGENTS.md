@@ -14,6 +14,7 @@ These instructions apply to the entire repository.
 
 - While the initial MVP is under development, commit all work directly to `develop`; do not create feature branches. Continue to reserve `main` for released work.
 - Push every commit to both `origin` (primary public GitHub repository) and `s4w` (secondary private GitLab repository) in the same task. Verify the updated branch points to the same commit on both remotes before handing off; report any push failure and remaining divergence.
+- Keep every branch synchronized between `origin` and `s4w`, including branches present on only one remote. At the start of repository work, after pushes, and before handoff, compare the complete live branch names and commit IDs with `git ls-remote --heads origin` and `git ls-remote --heads s4w`. Safely propagate missing branches and fast-forward updates, then repeat the comparison. Never overwrite divergent history or delete branches automatically; report any divergence or failed verification and resolve it explicitly.
 - Keep `README.md` accurate when commands, architecture, configuration, or user-visible behavior change.
 - Add noteworthy changes to `CHANGELOG.md` under `Unreleased` in the same change that introduces them.
 - Never commit `data/*`, local SQLite indexes, credentials, build output, or unredacted agent artifacts.
