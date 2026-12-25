@@ -2,6 +2,7 @@ mod access;
 mod admin;
 mod auth;
 mod authorization;
+mod data_picker;
 mod db;
 mod fingerprint;
 mod health;
@@ -52,11 +53,16 @@ struct Cli {
     #[arg(long, env = "AGENT_LENS_REDACTION_FILE")]
     redaction_file: Option<PathBuf>,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Choose a data source, rebuild the index, and open a local dashboard.
+    Open {
+        #[arg(long)]
+        data: Option<PathBuf>,
+    },
     /// Rebuild and open your personal Usage dashboard on Windows.
     #[cfg(windows)]
     Personal {
@@ -94,7 +100,7 @@ enum Command {
     },
     /// Safely rebuild the disposable index from raw agent homes.
     Rebuild {
-        /// Source tree, defaulting to AGENT_LENS_DATA or data/.
+        /// Source directory or ChatGPT export, defaulting to AGENT_LENS_DATA or interactive selection.
         #[arg(
             long,
             conflicts_with_all = ["codex_home", "gemini_home", "hermes_home"]
@@ -112,8 +118,9 @@ enum Command {
     },
     /// Import new or changed sources, preserving the existing index.
     Refresh {
-        #[arg(long, env = "AGENT_LENS_DATA", default_value = "data")]
-        data: PathBuf,
+        /// Source directory or ChatGPT export; prompts when interactive, otherwise defaults to data/.
+        #[arg(long, env = "AGENT_LENS_DATA")]
+        data: Option<PathBuf>,
     },
     /// Print a sanitised diagnostic summary of the disposable index.
     Health,
@@ -322,7 +329,43 @@ async fn main() -> Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let cli = Cli::parse();
-    match cli.command {
+    if cli.command.is_none() && !data_picker::desktop_available() {
+        use clap::CommandFactory;
+        Cli::command().print_help()?;
+        return Ok(());
+    }
+    match cli.command.unwrap_or(Command::Open { data: None }) {
+        Command::Open { data } => {
+            let data = if data.is_none()
+                && std::env::var_os("AGENT_LENS_DATA").is_none()
+                && data_picker::desktop_available()
+            {
+                data_picker::pick()?
+            } else {
+                resolve_data_path(data)?
+            };
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            rebuild_index(
+                &cli.database,
+                ingest::SourceInput::Tree(&data),
+                cli.redaction_file.as_deref(),
+            )
+            .await?;
+            let pool = db::open(&cli.database).await?;
+            let mut state = open_state(&cli.state_database, cli.mfa_key_file.as_deref()).await?;
+            state.enable_local_mode();
+            let url = format!("http://{}/sessions", listener.local_addr()?);
+            println!("Open {url}");
+            data_picker::open_browser(&url)?;
+            web::serve_on(
+                pool,
+                listener,
+                state,
+                projects::ProjectConfig::default(),
+                false,
+            )
+            .await?;
+        }
         #[cfg(windows)]
         Command::Personal {
             port,
@@ -354,9 +397,11 @@ async fn main() -> Result<()> {
                 .into_iter()
                 .filter_map(|(adapter, path)| path.map(|path| (adapter, path)))
                 .collect();
-            let data = data
-                .or_else(|| std::env::var_os("AGENT_LENS_DATA").map(PathBuf::from))
-                .unwrap_or_else(|| PathBuf::from("data"));
+            let data = if homes.is_empty() {
+                resolve_data_path(data)?
+            } else {
+                PathBuf::new()
+            };
             let input = if homes.is_empty() {
                 ingest::SourceInput::Tree(&data)
             } else {
@@ -365,6 +410,7 @@ async fn main() -> Result<()> {
             rebuild_index(&cli.database, input, cli.redaction_file.as_deref()).await?;
         }
         Command::Refresh { data } => {
+            let data = resolve_data_path(data)?;
             let policy = redaction::Policy::load(cli.redaction_file.as_deref())?;
             let pool = db::open(&cli.database).await?;
             let report = ingest::ingest_with_policy(&pool, &data, &policy).await?;
@@ -653,4 +699,64 @@ async fn rebuild_index(
         report.malformed_lines
     );
     Ok(())
+}
+
+fn resolve_data_path(data: Option<PathBuf>) -> Result<PathBuf> {
+    use std::io::IsTerminal;
+    if let Some(path) = data.or_else(|| std::env::var_os("AGENT_LENS_DATA").map(PathBuf::from)) {
+        return Ok(path);
+    }
+    if std::env::var_os("AGENT_LENS_NONINTERACTIVE").is_some() {
+        return Ok(PathBuf::from("data"));
+    }
+    if std::io::stdin().is_terminal() {
+        return prompt_data_path(&mut std::io::stdin().lock(), &mut std::io::stderr());
+    }
+    if data_picker::desktop_available() {
+        return data_picker::pick();
+    }
+    Ok(PathBuf::from("data"))
+}
+
+fn prompt_data_path(
+    reader: &mut impl std::io::BufRead,
+    writer: &mut impl std::io::Write,
+) -> Result<PathBuf> {
+    write!(
+        writer,
+        "Path to data directory or ChatGPT export (ZIP/JSON) [data]: "
+    )?;
+    writer.flush()?;
+    let mut answer = String::new();
+    reader.read_line(&mut answer)?;
+    let answer = answer.trim();
+    Ok(PathBuf::from(if answer.is_empty() {
+        "data"
+    } else {
+        answer
+    }))
+}
+
+#[cfg(test)]
+mod data_path_tests {
+    use super::*;
+    #[test]
+    fn interactive_prompt_accepts_export_paths_with_spaces_and_empty_default() {
+        for (input, expected) in [
+            (
+                "/synthetic/export with spaces.zip\n",
+                "/synthetic/export with spaces.zip",
+            ),
+            ("\n", "data"),
+        ] {
+            let mut output = Vec::new();
+            let path = prompt_data_path(&mut input.as_bytes(), &mut output).unwrap();
+            assert_eq!(path, PathBuf::from(expected));
+            assert!(
+                String::from_utf8(output)
+                    .unwrap()
+                    .contains("directory or ChatGPT export")
+            );
+        }
+    }
 }

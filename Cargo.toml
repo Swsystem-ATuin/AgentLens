@@ -49,6 +49,12 @@ walkdir = "2"
 webauthn-rs = "0.5.5"
 uuid = { version = "1", features = ["v5"] }
 zstd = { version = "0.13", default-features = false }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+rfd = "0.15"
+
+# Load Wayland only when a desktop picker is used; headless builds need no Wayland SDK.
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-backend = { version = "0.3", features = ["dlopen"] }
 
 [target.'cfg(windows)'.dependencies]
 libsqlite3-sys = "0.30"

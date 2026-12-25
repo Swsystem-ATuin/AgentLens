@@ -46,6 +46,20 @@ when a source is missing or a newer recording cannot be read. For a fresh
 inventory of the recordings currently available, run without `--refresh`.
 On a managed PC, IT may need to approve the downloaded executable or launcher.
 
+### Open a copied directory or ChatGPT export
+
+Double-click `agent-lens.exe` directly to choose a data directory or an export
+file, then open the local sessions dashboard. Alternatively:
+
+```powershell
+.\agent-lens.exe open --data C:\Exports\chatgpt-export.zip
+```
+
+This uses the configured `--database` and `--state-database` paths (the current
+folder by default). It is separate from the automatic `personal` launcher and its
+AppData index. Selection cancellation leaves the existing index unchanged.
+See the [ChatGPT export contract](chatgpt-exports.md) for supported formats.
+
 ### Build from source
 
 Use Windows PowerShell 5.1 or PowerShell 7. The source launcher runs as a standard

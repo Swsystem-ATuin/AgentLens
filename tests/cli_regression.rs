@@ -70,6 +70,10 @@ fn quarter_hour_timer_override_replaces_inherited_triggers_and_schedules_real_qu
 fn run(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_agent-lens"))
         .current_dir(root)
+        .env("AGENT_LENS_NONINTERACTIVE", "1")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("SESSIONNAME")
         .env_remove("AGENT_LENS_DB")
         .env_remove("AGENT_LENS_STATE_DB")
         .env_remove("AGENT_LENS_MFA_KEY_FILE")
@@ -1463,4 +1467,115 @@ async fn cli_masking_environment_rebuild_and_policy_change_gate() {
         "rebuild must apply the new policy to unchanged raw source bytes"
     );
     pool.close().await;
+}
+
+#[test]
+fn omitted_data_without_a_terminal_uses_default_and_explicit_export_paths_work() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("data")).unwrap();
+    std::fs::write(dir.path().join("data/conversations.json"), "[]").unwrap();
+    for command in ["rebuild", "refresh"] {
+        let output = run(dir.path(), &[command]);
+        assert!(
+            output.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("Path to data"));
+    }
+    std::fs::write(dir.path().join("conversations.json"), "[]").unwrap();
+    let output = run(dir.path(), &["rebuild", "--data", "conversations.json"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn open_imports_export_and_opens_a_local_dashboard() {
+    use std::{
+        io::{Read, Write},
+        net::TcpStream,
+        os::unix::fs::PermissionsExt,
+        time::{Duration, Instant},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let opener = dir.path().join("xdg-open");
+    std::fs::write(
+        &opener,
+        "#!/bin/sh\nprintf '%s' \"$1\" > \"$AGENT_LENS_TEST_URL\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let url_file = dir.path().join("opened-url");
+    std::fs::write(dir.path().join("conversations.json"), serde_json::json!([{
+        "id":"synthetic", "title":"Synthetic ChatGPT", "current_node":"x", "mapping":{
+            "x":{"parent":null,"message":{"author":{"role":"user"},"content":{"parts":["Synthetic request"]}}}
+        }
+    }]).to_string()).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agent-lens"))
+        .current_dir(dir.path())
+        .env("PATH", dir.path())
+        .env("AGENT_LENS_TEST_URL", &url_file)
+        .env("AGENT_LENS_NONINTERACTIVE", "1")
+        .env_remove("AGENT_LENS_DB")
+        .env_remove("AGENT_LENS_STATE_DB")
+        .env_remove("AGENT_LENS_REDACTION_FILE")
+        .env_remove("AGENT_LENS_MFA_KEY_FILE")
+        .args(["open", "--data", "conversations.json"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    struct Stop(std::process::Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let url = loop {
+        if let Ok(url) = std::fs::read_to_string(&url_file)
+            && !url.is_empty()
+        {
+            break url;
+        }
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "open exited before opening the browser"
+        );
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("browser did not open");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let _stop = Stop(child);
+    let address = url
+        .strip_prefix("http://")
+        .unwrap()
+        .strip_suffix("/sessions")
+        .unwrap();
+    assert!(
+        address.starts_with("127.0.0.1:"),
+        "dashboard must bind only to loopback"
+    );
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream
+        .write_all(b"GET /sessions HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(
+        response.starts_with("HTTP/1.1 200"),
+        "local dashboard should be accessible without an account"
+    );
+    assert!(response.contains("ChatGPT"));
 }

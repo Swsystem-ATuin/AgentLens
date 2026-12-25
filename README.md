@@ -90,6 +90,11 @@ window to stop it. Start AgentLens again to include new activity.
 See the [Windows setup guide](docs/personal-launcher.md#windows) for custom
 homes, port changes, troubleshooting, and building from a checkout.
 
+For a copied data directory or ChatGPT export instead of automatically discovered
+homes, double-click **agent-lens.exe** directly, or run `agent-lens open`. Choose
+“Directory” or “Export file” in the picker. This uses the configured index paths
+(defaulting to the current folder), separate from the personal launcher's index.
+
 The native launcher discovers local desktop Codex and Work rollouts and
 supported Codex SQLite history. It reports packaged ChatGPT browser storage
 without importing it.
@@ -109,7 +114,7 @@ cargo run -- refresh --data /path/to/.hermes
 `AGENT_LENS_DATA` supplies the source path for `refresh` and `rebuild` when
 `--data` is omitted, which is useful for service installations.
 
-Refresh checksums every source file, including files with unchanged sizes or timestamps. It imports new, changed, unverified, or outdated-parser files and skips successfully indexed matching versions. The CLI reports imported sessions, skipped files, hard file errors, partial files, malformed lines, files seen, and removed sessions/source files. After successful discovery, refresh removes missing source files and their indexed sessions, messages, tools, and usage; discovery errors abort and roll back projection changes while retaining only a fixed sanitised failure code and timing for health diagnostics. A direct-agent refresh is accepted for a new index or one whose previous successful rebuild/refresh used the same direct-home adapter. Changing adapters or switching between direct-home and host/user layouts requires `rebuild`, preventing unlabeled and labeled origins from being mixed. A browser reload only reads SQLite; run this command to index updated copied sources.
+For agent homes, refresh checksums every source file, including files with unchanged sizes or timestamps. It imports new, changed, unverified, or outdated-parser files and skips successfully indexed matching versions. The CLI reports imported sessions, skipped files, hard file errors, partial files, malformed lines, files seen, and removed sessions/source files. After successful discovery, refresh removes missing source files and their indexed sessions, messages, tools, and usage; discovery errors abort and roll back projection changes while retaining only a fixed sanitised failure code and timing for health diagnostics. A direct-agent refresh is accepted for a new index or one whose previous successful rebuild/refresh used the same direct-home adapter. Changing adapters or switching between direct-home and host/user layouts requires `rebuild`, preventing unlabeled and labeled origins from being mixed. A browser reload only reads SQLite; run this command to index updated copied sources.
 
 Refresh deterministically prefers active session files and then the lexically earliest logical path when duplicate source files claim one identity. It can replace an older noncanonical winner so repeated refresh and a fresh rebuild converge. For coherent periodic copies, publish a completed immutable versioned directory by atomically retargeting a stable directory symlink; the exact [snapshot, append-validation, retry, and duplicate rules](docs/refresh.md#snapshot-publication-contract) are documented with performance results.
 
@@ -125,9 +130,29 @@ cargo run -- rebuild --data data
 cargo run -- rebuild --data /path/to/.codex
 cargo run -- rebuild --data /path/to/.gemini
 cargo run -- rebuild --data /path/to/.hermes
+# ChatGPT account export ZIP, conversations JSON, or extracted export directory
+cargo run -- rebuild --data /path/to/chatgpt-export.zip
 ```
 
 Rebuild imports into a separate staging database, validates it, and only then replaces the existing index. A failed rebuild preserves the last usable index. Stop the web server before rebuilding and restart it afterward; publication refuses to replace an index that is still open. See [safe full rebuilds](docs/rebuild.md) for failure behavior, staging-file cleanup, validation, and performance results.
+
+ChatGPT account exports support `conversations.json` and numbered
+`conversations-000.json` chunks, including nested ZIP members. Use `rebuild` when
+switching between agent homes and an export, then `refresh --data /path/to/export.zip`
+for replacements. Exports are read in place without extraction. Attachments are
+not opened; unsupported multimodal content is labeled in the transcript. See the
+[ChatGPT export contract](docs/chatgpt-exports.md).
+
+When `rebuild` or `refresh` runs in an interactive terminal without `--data` or
+`AGENT_LENS_DATA`, it prompts for a directory or export path (Enter selects `data`).
+Outside a terminal, desktop launches offer a native directory or export file
+picker. Launch `agent-lens` with no arguments (or `agent-lens open`) to choose a
+source, rebuild, and open a local dashboard in your browser.
+`agent-lens open --data /path/to/export.zip` skips selection. Canceling selection leaves the index
+unchanged. Linux desktop selection needs Zenity and an XDG desktop portal with a
+file chooser backend; Windows and macOS use native dialogs. Headless jobs keep
+the `data` default. Set `AGENT_LENS_NONINTERACTIVE=1` to suppress selection in
+automation running within a desktop session.
 
 For personal use on the same machine, start without creating an account:
 
@@ -324,4 +349,4 @@ Agent Lens is free software licensed under the [GNU General Public License, vers
 
 ## Privacy and data handling
 
-Codex transcripts may include prompts, source code, tool output, paths, and other sensitive material. Do not commit files from `data/`, generated databases, or unredacted excerpts. Ingest treats source homes as read-only and only writes to the selected SQLite index.
+Agent transcripts and ChatGPT exports may include prompts, source code, tool output, paths, and other sensitive material. Do not commit files from `data/`, generated databases, or unredacted excerpts. Ingest treats source homes as read-only and only writes to the selected SQLite index.

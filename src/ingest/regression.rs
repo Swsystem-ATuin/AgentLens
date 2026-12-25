@@ -2716,3 +2716,143 @@ async fn masking_happens_before_title_truncation_and_partial_diagnostics() {
     assert_eq!(title, "ordinary [REDACTED]");
     assert_eq!(error, "partial_source");
 }
+
+#[tokio::test]
+async fn chatgpt_chunked_zip_imports_selected_branch_and_refresh_is_atomic() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("export.zip");
+    let conversation = json!({
+        "id": "synthetic-chat", "title": "Synthetic export", "create_time": 1700000000.5,
+        "current_node": "answer", "unknown": true,
+        "mapping": {
+            "root": {"parent": null, "message": null},
+            "question": {"parent": "root", "message": {"author": {"role": "user"}, "content": {"content_type": "text", "parts": ["Synthetic question"]}}},
+            "unused": {"parent": "question", "message": {"author": {"role": "assistant"}, "content": {"parts": ["Unselected answer"]}}},
+            "answer": {"parent": "question", "message": {"author": {"role": "assistant"}, "content": {"content_type": "multimodal_text", "parts": ["Selected answer", {"content_type": "image_asset_pointer"}]}}}
+        }
+    });
+    {
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        for (name, content) in [
+            ("conversations.json", "[]".to_owned()),
+            (
+                "nested/conversations-000.json",
+                json!([conversation]).to_string(),
+            ),
+            (
+                "shared_conversations.json",
+                "[{\"id\":\"shared\"}]".to_owned(),
+            ),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(content.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    let pool = crate::db::open(&dir.path().join("index.sqlite"))
+        .await
+        .unwrap();
+    let report = ingest_data_root(&pool, &path).await.unwrap();
+    assert_eq!((report.sessions, report.messages), (1, 2));
+    let contents: Vec<String> =
+        sqlx::query_scalar("SELECT content FROM messages ORDER BY sequence")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(contents, ["Synthetic question", "Selected answer"]);
+    let id: String = sqlx::query_scalar("SELECT stable_id FROM sessions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    ingest_data_root(&pool, &path).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT stable_id FROM sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        id
+    );
+    std::fs::write(&path, b"partial ZIP").unwrap();
+    assert!(ingest_data_root(&pool, &path).await.is_err());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM messages")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn chatgpt_extracted_chunks_reject_cycles_and_partial_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let export = dir.path().join("export");
+    std::fs::create_dir(&export).unwrap();
+    let chunk = export.join("conversations-000.json");
+    std::fs::write(
+        &chunk,
+        r#"[{"id":"synthetic","current_node":"x","mapping":{"x":{"parent":"x"}}}]"#,
+    )
+    .unwrap();
+    let pool = crate::db::open(&dir.path().join("index.sqlite"))
+        .await
+        .unwrap();
+    let partial = ingest_data_root(&pool, &export).await.unwrap();
+    assert_eq!((partial.errors, partial.partial_files), (1, 1));
+    std::fs::write(&chunk, "[").unwrap();
+    assert!(ingest_data_root(&pool, &export).await.is_err());
+    std::fs::write(&chunk, "[]").unwrap();
+    assert_eq!(ingest_data_root(&pool, &export).await.unwrap().sessions, 0);
+}
+
+#[tokio::test]
+async fn chatgpt_localizes_bad_conversations_masks_content_and_prunes_complete_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("conversations.json");
+    let pool = crate::db::open(&dir.path().join("index.sqlite"))
+        .await
+        .unwrap();
+    let policy = crate::redaction::Policy::parse(
+        br#"{"global":[{"id":"synthetic","type":"exact","value":"synthetic-secret"}]}"#,
+    )
+    .unwrap();
+    let valid = json!({"conversation_id":"safe-id","title":"synthetic-secret title","current_node":"x","mapping":{
+        "x":{"parent":null,"message":{"author":{"role":"user"},"content":{"text":"synthetic-secret question"}}}
+    }});
+    std::fs::write(&path, json!([valid]).to_string()).unwrap();
+    ingest_with_policy(&pool, &path, &policy).await.unwrap();
+    let (title, content, raw): (String, String, String) = sqlx::query_as(
+        "SELECT s.title,m.content,m.raw_json FROM sessions s JOIN messages m ON m.session_id=s.id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(title, "[REDACTED] question");
+    assert_eq!(content, "[REDACTED] question");
+    assert!(!raw.contains("synthetic-secret"));
+    let mut bad = valid.clone();
+    bad["mapping"]["x"]["parent"] = json!("missing-node");
+    let mut other = valid.clone();
+    other["conversation_id"] = json!("other-id");
+    std::fs::write(&path, json!([bad, other, {"unknown":true}]).to_string()).unwrap();
+    let report = ingest_with_policy(&pool, &path, &policy).await.unwrap();
+    assert_eq!(
+        (report.sessions, report.errors, report.partial_files),
+        (1, 2, 1)
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM messages")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        2
+    );
+    std::fs::write(&path, "[]").unwrap();
+    let report = ingest_with_policy(&pool, &path, &policy).await.unwrap();
+    assert_eq!(report.removed_sessions, 2);
+    std::fs::write(&path, "\"synthetic-secret\"").unwrap();
+    let error = ingest_with_policy(&pool, &path, &policy).await.unwrap_err();
+    assert!(!format!("{error:#}").contains("synthetic-secret"));
+}

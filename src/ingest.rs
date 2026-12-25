@@ -11,6 +11,7 @@ use std::{
 };
 use walkdir::WalkDir;
 
+mod chatgpt;
 #[cfg(windows)]
 mod codex_history;
 #[cfg(test)]
@@ -105,6 +106,11 @@ async fn ingest_data_root_run(
     run: i64,
     policy: &crate::redaction::Policy,
 ) -> Result<IngestReport> {
+    if let SourceInput::Tree(root) = input
+        && sources::chatgpt::is_export(root)
+    {
+        return chatgpt::ingest(pool, root, run, policy).await;
+    }
     let discovered = match input {
         SourceInput::Tree(root) => sources::discover(root)?,
         SourceInput::Personal(homes) => sources::discover_personal(homes)?,

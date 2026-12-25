@@ -2671,3 +2671,48 @@ async fn import_masking_protects_storage_search_and_rendered_initial_and_resumed
         );
     }
 }
+
+#[tokio::test]
+async fn chatgpt_export_renders_initial_and_followup_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("conversations.json");
+    let node = |parent: serde_json::Value, role: &str, text: &str| {
+        serde_json::json!({
+            "parent": parent, "message": {"author": {"role": role}, "content": {"content_type": "text", "parts": [text]}}
+        })
+    };
+    std::fs::write(&path, serde_json::json!([{
+        "id": "synthetic", "title": "Synthetic ChatGPT", "current_node": "four",
+        "mapping": {
+            "one": node(serde_json::Value::Null, "user", "Initial synthetic question"),
+            "two": node(serde_json::json!("one"), "assistant", "Initial synthetic answer"),
+            "three": node(serde_json::json!("two"), "user", "Later synthetic question"),
+            "four": node(serde_json::json!("three"), "assistant", "Later synthetic answer <script>unsafe</script>")
+        }
+    }]).to_string()).unwrap();
+    let pool = crate::db::open(&dir.path().join("index.sqlite"))
+        .await
+        .unwrap();
+    crate::ingest::ingest_data_root(&pool, &path).await.unwrap();
+    let auth = dir.path().join("auth.json");
+    std::fs::write(&auth, r#"{"username":"synthetic","password":"password"}"#).unwrap();
+    let stable: String = sqlx::query_scalar("SELECT stable_id FROM sessions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let app = router(pool, crate::auth::Credentials::load(&auth).unwrap());
+    let (status, html) = get(&app, &format!("/sessions/{stable}")).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    for text in [
+        "Initial synthetic question",
+        "Initial synthetic answer",
+        "Later synthetic question",
+        "Later synthetic answer",
+    ] {
+        assert!(
+            html.contains(text),
+            "ChatGPT transcript must display {text}"
+        );
+    }
+    assert!(!html.contains("<script>unsafe</script>"));
+}

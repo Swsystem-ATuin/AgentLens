@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- Import ChatGPT account export ZIPs, JSON files, and extracted directories, including numbered conversation chunks and selected conversation branches.
+- Choose a data directory or export with a native desktop picker when no source is configured outside a terminal; launching with no arguments rebuilds the chosen source and opens a local dashboard. Terminal rebuild/refresh commands prompt for a path.
+
 ### Changed
 
 - Require complete branch synchronization checks between both Git remotes at the start of repository work, after pushes, and before handoff.

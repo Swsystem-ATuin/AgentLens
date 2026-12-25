@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod chatgpt;
 pub(crate) mod codex;
 pub(crate) mod gemini;
 pub(crate) mod hermes;
